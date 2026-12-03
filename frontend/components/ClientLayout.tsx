@@ -147,6 +147,7 @@ function AppHeader({ onMenuClick }: { onMenuClick: () => void }) {
       '/modules/tasks': 'Project Tasks',
       '/modules/documentation': 'Document Library',
       '/modules/forms': 'Form Uploads',
+      '/modules/filecheck': 'File Check',
       '/modules/backup-check': 'Backup Check',
       '/modules/backup-analytics': 'Backup Analytics',
       '/modules/activity': 'Activity Logs',

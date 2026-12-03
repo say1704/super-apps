@@ -44,6 +44,7 @@ export const ALL_MODULES: ModuleDef[] = [
       { key: "tasks", label: "Project Tasks", icon: "📌", href: "/modules/tasks" },
       { key: "documentation", label: "Documentation", icon: "📚", href: "/modules/documentation" },
       { key: "forms", label: "Form Uploads", icon: "📋", href: "/modules/forms" },
+      { key: "filecheck", label: "File Check", icon: "🗂️", href: "/modules/filecheck" },
     ],
   },
 

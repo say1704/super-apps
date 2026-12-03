@@ -80,6 +80,7 @@ from api.notifications import router as notifications_router
 from api.activity_logs import router as activity_logs_router
 from api.log_maintenance import router as log_maintenance_router
 from api.log_compression import router as log_compression_router
+from api.filecheck import router as filecheck_router
 from api.irmc import router as irmc_router
 from api.irmc_folders import router as irmc_folders_router
 from api.irmc_reports import router as irmc_reports_router
@@ -123,6 +124,7 @@ app.include_router(configurations_router, prefix=API_V1_PREFIX)
 app.include_router(forms_router, prefix=API_V1_PREFIX)
 app.include_router(log_maintenance_router, prefix=API_V1_PREFIX)
 app.include_router(log_compression_router, prefix=API_V1_PREFIX)
+app.include_router(filecheck_router, prefix=API_V1_PREFIX)
 app.include_router(irmc_router, prefix=API_V1_PREFIX)
 app.include_router(irmc_folders_router, prefix=API_V1_PREFIX)
 app.include_router(monthly_server_router, prefix=API_V1_PREFIX)

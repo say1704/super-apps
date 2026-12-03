@@ -51,7 +51,7 @@ MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
 ALL_MODULES = [
     "dashboard", "log-management", "log-deletion", "log-compression", "ssh-report",
     "monthly-server-check", "live-disk-check", "irmc", "vulnerability", "incident",
-    "documentation", "assets", "risk", "quality", "forms", "worklog",
+    "documentation", "assets", "risk", "quality", "forms", "worklog", "filecheck",
     "tasks", "backup-analytics", "backup-check", "activity",
     "notifications", "settings", "ai", "audit-trail", "anomaly-insights",
 ]

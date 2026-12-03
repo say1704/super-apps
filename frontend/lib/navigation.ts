@@ -47,6 +47,7 @@ export const navigation: NavItem[] = [
       { name: "Project Tasks", href: "/modules/tasks", keywords: ["task", "scrum", "sprint", "kanban"] },
       { name: "Document Library", href: "/modules/documentation", keywords: ["document", "sop", "knowledge", "wiki"] },
       { name: "Form Uploads", href: "/modules/forms", keywords: ["form", "change", "destruction", "upload"] },
+      { name: "File Check", href: "/modules/filecheck", keywords: ["file", "compare", "ls", "metadata", "reconcile", "netbackup", "diff"] },
     ],
   },
   {
