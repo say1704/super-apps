@@ -18,6 +18,7 @@ export const ALL_MODULES: ModuleDef[] = [
     key: "infrastructure", label: "Infrastructure", icon: "🖥️", href: "/modules/infrastructure",
     submenu: [
       { key: "monthly-server-check", label: "Server Capacity", icon: "📈", href: "/modules/monthly-server-check" },
+      { key: "live-disk-check", label: "Cek Disk Real-time", icon: "💽", href: "/modules/live-disk-check" },
       { key: "irmc", label: "IRMC Checks", icon: "🖥️", href: "/modules/irmc" },
     ],
   },

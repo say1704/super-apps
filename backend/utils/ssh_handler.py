@@ -24,16 +24,19 @@ class SSHConnection:
         self.port = port
         self.ssh: Optional[paramiko.SSHClient] = None
 
-    def connect(self, retry_delays=None) -> Tuple[bool, str]:
+    def connect(self, retry_delays=None, max_attempts=None) -> Tuple[bool, str]:
         """
         Connect to SSH server with retry logic and exponential backoff
         Args:
             retry_delays: custom retry delays in seconds (default: [5, 15, 30])
+            max_attempts: cap the number of connection attempts (default: MAX_RETRIES).
+                          Pass 1 for a fail-fast single attempt (e.g. live spot-checks).
         Returns: (success, message)
         """
         delays = retry_delays or RETRY_DELAYS
+        attempts = max_attempts if max_attempts else MAX_RETRIES
         last_error = ""
-        for attempt in range(MAX_RETRIES):
+        for attempt in range(attempts):
             try:
                 if attempt > 0:
                     delay = delays[attempt - 1] if attempt - 1 < len(delays) else delays[-1]

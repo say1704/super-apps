@@ -136,6 +136,7 @@ function AppHeader({ onMenuClick }: { onMenuClick: () => void }) {
       '/modules/log-deletion': 'Log Deletion',
       '/modules/log-compression': 'Log Compression',
       '/modules/monthly-server-check': 'Server Capacity',
+      '/modules/live-disk-check': 'Cek Disk Real-time',
       '/modules/irmc': 'IRMC Checks',
       '/modules/vulnerability': 'Vulnerability Report',
       '/modules/incident': 'Incident Report',

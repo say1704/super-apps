@@ -17,6 +17,7 @@ export const navigation: NavItem[] = [
     keywords: ["server", "capacity", "sar", "irmc"],
     submenu: [
       { name: "Server Capacity", href: "/modules/monthly-server-check", keywords: ["sar", "cpu", "ram", "disk", "monitoring"] },
+      { name: "Cek Disk Real-time", href: "/modules/live-disk-check", keywords: ["disk", "df", "live", "real-time", "usr/local/syb", "home", "ssh"] },
       { name: "IRMC Checks", href: "/modules/irmc", keywords: ["irmc", "screenshot", "folder"] },
     ],
   },

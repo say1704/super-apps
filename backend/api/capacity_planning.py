@@ -655,6 +655,93 @@ def parse_sar_log(log_content: str, hostname: str, ip_address: str, target_date:
     return metrics
 
 
+# ==================== LIVE df -hT PARSER (real-time spot-check; ephemeral) ====================
+
+# Pseudo/kernel filesystems (RAM/virtual) — not real disks, excluded from a live disk check.
+_PSEUDO_FSTYPES = {
+    'tmpfs', 'devtmpfs', 'sysfs', 'proc', 'cgroup', 'cgroup2', 'overlay', 'squashfs',
+    'mqueue', 'debugfs', 'tracefs', 'configfs', 'pstore', 'efivarfs', 'ramfs', 'autofs',
+    'fusectl', 'securityfs', 'hugetlbfs', 'binfmt_misc', 'devpts', 'none', 'nsfs', 'bpf',
+    'selinuxfs', 'rpc_pipefs', 'fuse.gvfsd-fuse',
+}
+
+
+def _parse_df_live(output: str) -> List[dict]:
+    """Parse live `df -hT` output into a list of real (non-pseudo) partitions.
+
+    Columns: `Filesystem Type Size Used Avail Use% Mounted-on`. Long filesystem
+    names can wrap onto their own line, so a data row may carry only 6 tokens with
+    the filesystem name on the previous line (same wrap handling as parse_sar_log).
+    Pseudo/kernel filesystems are dropped by the Type column. Returns ALL real
+    mounts (including /boot, /, /home, /usr/local/syb, ...). Ephemeral — no DB writes.
+    """
+    partitions: List[dict] = []
+    pending_fs: Optional[str] = None
+    for raw in (output or '').splitlines():
+        line = raw.strip()
+        if not line or line.lower().startswith('filesystem'):
+            continue
+        if '%' not in line:
+            toks = line.split()
+            if len(toks) == 1:  # wrapped filesystem name on its own line
+                pending_fs = toks[0]
+            continue
+        parts = line.split()
+        try:
+            if len(parts) >= 7:
+                # df -hT: Filesystem Type Size Used Avail Use% Mounted-on
+                filesystem, fstype, size, used, avail = parts[0], parts[1], parts[2], parts[3], parts[4]
+                use_pct = int(parts[5].replace('%', ''))
+                mount_point = parts[6]
+            elif len(parts) == 6 and pending_fs:
+                # wrapped df -hT: filesystem name was on the previous line
+                filesystem = pending_fs
+                fstype, size, used, avail = parts[0], parts[1], parts[2], parts[3]
+                use_pct = int(parts[4].replace('%', ''))
+                mount_point = parts[5]
+            elif len(parts) == 6:
+                # df -h (no Type column): Filesystem Size Used Avail Use% Mounted-on
+                filesystem, fstype = parts[0], ''
+                size, used, avail = parts[1], parts[2], parts[3]
+                use_pct = int(parts[4].replace('%', ''))
+                mount_point = parts[5]
+            elif len(parts) == 5 and pending_fs:
+                # wrapped df -h
+                filesystem, fstype = pending_fs, ''
+                size, used, avail = parts[0], parts[1], parts[2]
+                use_pct = int(parts[3].replace('%', ''))
+                mount_point = parts[4]
+            else:
+                pending_fs = None
+                continue
+        except (ValueError, IndexError):
+            pending_fs = None
+            continue
+        pending_fs = None
+
+        # Skip pseudo filesystems. Prefer the Type column; when absent (df -h),
+        # fall back to filesystem-name / mount-point heuristics.
+        if fstype:
+            is_pseudo = fstype.lower() in _PSEUDO_FSTYPES
+        else:
+            is_pseudo = any(filesystem.startswith(s) for s in (
+                'tmpfs', 'devtmpfs', 'shm', 'sysfs', 'proc', 'cgroup', 'none', 'overlay',
+                'mqueue', 'udev', 'ramfs', 'debugfs', 'tracefs', 'devpts',
+            )) or mount_point.startswith(('/sys', '/proc', '/run', '/dev'))
+        if is_pseudo or not mount_point.startswith('/'):
+            continue
+        partitions.append({
+            'filesystem': filesystem,
+            'fstype': fstype,
+            'size': size,
+            'used': used,
+            'avail': avail,
+            'use_pct': use_pct,
+            'mount_point': mount_point,
+        })
+    return partitions
+
+
 # ==================== REQUEST MODELS ====================
 
 class FetchSARRequest(BaseModel):
@@ -684,6 +771,17 @@ class BatchScanRequest(BaseModel):
     auth_mode: Optional[str] = "sudo"  # root or sudo
     max_workers: int = 50  # Parallel thread count (default 50)
     overwrite: bool = False  # if True, re-parse & UPDATE existing dates (one-time correction)
+
+
+class LiveDiskScanRequest(BaseModel):
+    """Real-time disk spot-check — run `df -hT` live over SSH. Credentials in body
+    (zero-trust, never stored). Ephemeral: results are returned, not persisted."""
+    servers: List[str]                 # IP/host list to check
+    username: str
+    password: Optional[str] = None
+    private_key: Optional[str] = None
+    port: int = 22
+    auth_mode: Optional[str] = "root"  # root | sudo (follows module convention)
 
 
 # ==================== HELPER FUNCTIONS ====================
@@ -1509,6 +1607,76 @@ async def batch_scan_all_servers(
         "max_workers": request.max_workers,
         "message": f"Parallel scan started for {len(server_list)} servers. Poll /progress/{operation_id} for updates.",
     }
+
+
+@router.post("/live-disk-scan", response_model=dict)
+async def live_disk_scan(
+    request: LiveDiskScanRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Real-time disk spot-check — SSH into each server, run `df -hT` right now, and
+    return current usage for `/`, `/usr/local/syb`, `/home` (highlighted) plus every
+    other real partition. Zero-trust (credentials used only for this request, never
+    stored); ephemeral (NO writes to capacity_metrics / disk_partitions). Synchronous,
+    parallel across hosts; a dead host fails fast (single SSH attempt) and never blocks
+    the others.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    server_list = [s.strip() for s in request.servers if s and s.strip()]
+    if not server_list:
+        raise HTTPException(status_code=400, detail="No servers provided")
+
+    HIGHLIGHT_MOUNTS = ['/', '/usr/local/syb', '/home']
+
+    def _check_one(host: str) -> dict:
+        ssh = SSHConnection(host=host, username=request.username,
+                            password=request.password, port=request.port,
+                            private_key=request.private_key)
+        try:
+            ok, msg = ssh.connect(max_attempts=1)  # fail-fast: one attempt for a live check
+            if not ok:
+                return {"host": host, "ok": False, "error": (msg or "Koneksi SSH gagal")[:300],
+                        "highlights": {}, "partitions": []}
+            # Run df directly (no bash -c wrapper) to mirror a plain `ssh host df -hT`.
+            # Fall back to `df -h` for hosts whose df lacks the -T (Type) column (BusyBox/NAS).
+            out, err = ssh.execute("df -hT", use_shell=False)
+            partitions = _parse_df_live(out)
+            if not partitions:
+                out2, err2 = ssh.execute("df -h", use_shell=False)
+                p2 = _parse_df_live(out2)
+                if p2:
+                    out, err, partitions = out2, err2, p2
+            if not partitions:
+                detail = (err or "").strip() or "df tidak mengembalikan partisi (output kosong)"
+                logger.warning("live-disk-scan %s empty: err=%r out_head=%r", host, (err or "")[:200], (out or "")[:200])
+                return {"host": host, "ok": False, "error": detail[:300],
+                        "highlights": {}, "partitions": []}
+            by_mount = {p["mount_point"]: p for p in partitions}
+            highlights = {m: (by_mount[m]["use_pct"] if m in by_mount else None) for m in HIGHLIGHT_MOUNTS}
+            return {"host": host, "ok": True, "error": None,
+                    "highlights": highlights, "partitions": partitions}
+        except Exception as exc:
+            return {"host": host, "ok": False, "error": str(exc)[:300],
+                    "highlights": {}, "partitions": []}
+        finally:
+            ssh.disconnect()
+
+    results: List[dict] = []
+    with ThreadPoolExecutor(max_workers=min(len(server_list), 20)) as pool:
+        futures = {pool.submit(_check_one, h): h for h in server_list}
+        for fut in as_completed(futures):
+            results.append(fut.result())
+
+    # Stable display order = request order
+    order = {h: i for i, h in enumerate(server_list)}
+    results.sort(key=lambda r: order.get(r["host"], 999))
+
+    ok_count = sum(1 for r in results if r["ok"])
+    log_activity(db, current_user.id, "VIEW", "live-disk-check",
+                 f"Live disk check {len(server_list)} server ({ok_count} OK)")
+    return {"results": results, "scanned": len(server_list), "ok_count": ok_count}
 
 
 @router.get("/scan-mode", response_model=dict)
