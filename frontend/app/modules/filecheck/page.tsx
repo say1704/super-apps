@@ -213,10 +213,10 @@ export default function FileCheckModule() {
           <div className={`flex items-center gap-2 ${result ? '' : 'sm:ml-auto'}`}>
             <button onClick={clearAll} disabled={loading}
               className="px-4 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 text-sm disabled:opacity-50">
-              🧹 Bersihkan</button>
+              🧹 Clear</button>
             <button onClick={runCompare} disabled={loading}
               className="px-7 py-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-sm font-semibold shadow-sm disabled:opacity-50">
-              {loading ? 'Membandingkan…' : '▶ Bandingkan'}</button>
+              {loading ? 'Comparing…' : '▶ Compare'}</button>
           </div>
         </div>
       </div>
@@ -300,15 +300,25 @@ function ResultTable({ title, identityLabel, nameA, nameB, rows, field }: {
           </thead>
           <tbody>
             {rows.map((r, i) => {
-              const meta = STATUS_META[r.status] || { label: r.status, cls: '' };
               let va = '—', vb = '—', differ = false;
+              // Keterangan is PER-FIELD: a Size table says "Sama" when sizes match,
+              // even if the file mismatched on another field. (Presence table keeps
+              // the whole-file status.)
+              let ket = STATUS_META[r.status] || { label: r.status, cls: '' };
               if (field === null) {
                 va = r.source_a_data ? 'ada' : '—';
                 vb = r.source_b_data ? 'ada' : '—';
               } else {
                 va = cellValue(r.source_a_data, field);
                 vb = cellValue(r.source_b_data, field);
-                differ = r.status === 'MISMATCH' && va !== vb && r.diff_detail.some((d) => d.field === field);
+                if (r.status === 'MISSING_IN_A' || r.status === 'MISSING_IN_B') {
+                  // file absent on one side — keep the missing label
+                } else {
+                  differ = r.diff_detail.some((d) => d.field === field);
+                  ket = differ
+                    ? { label: 'Mismatch', cls: 'text-amber-600 dark:text-amber-400' }
+                    : { label: 'Match', cls: 'text-emerald-600 dark:text-emerald-400' };
+                }
               }
               const valCls = differ ? 'text-red-600 dark:text-red-400 font-bold' : 'text-gray-800 dark:text-gray-200';
               return (
@@ -317,7 +327,7 @@ function ResultTable({ title, identityLabel, nameA, nameB, rows, field }: {
                   <td className="px-3 py-1.5 text-gray-800 dark:text-gray-200 break-all">{r.filename}</td>
                   <td className={`px-3 py-1.5 break-all ${valCls}`}>{va}</td>
                   <td className={`px-3 py-1.5 break-all ${valCls}`}>{vb}</td>
-                  <td className={`px-3 py-1.5 whitespace-nowrap ${meta.cls}`}>{meta.label}</td>
+                  <td className={`px-3 py-1.5 whitespace-nowrap ${ket.cls}`}>{ket.label}</td>
                 </tr>
               );
             })}
