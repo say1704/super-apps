@@ -31,6 +31,8 @@ BACKUP_EXPECTED_HOUR = 21    # jam jadwal backup harian (0-23, waktu server/UTC 
 BACKUP_GRACE_HOURS = 2       # toleransi setelah jadwal sebelum dianggap "tidak jalan"
 FORECAST_HORIZON_DAYS = 30   # ambang early-warning kapasitas (hari menuju threshold)
 CAPACITY_MIN_ALERT_PCT = 70  # capacity outlier hanya bermakna bila nilai ≥ ini (hindari noise ~1%)
+CAPACITY_DISK_ALERT_PCT = 80     # alert current-state disk / & /usr/local/syb ≥ ini → finding (high)
+CAPACITY_DISK_CRITICAL_PCT = 90  # disk ≥ ini → finding critical
 SSH_FLAG_INTERNAL_NEW_IP = False   # IP LAN internal baru hanya di-flag bila ada login gagal (hindari noise)
 BACKUP_SEASONAL_SUPPRESSION = True # redam spike ukuran backup awal-bulan yang berulang (full-backup bulanan)
 ROBUST_Z = 0.0             # gate modified z-score (Iglewicz-Hoaglin); 0 = nonaktif (default). Ensemble 2-dari-3
@@ -44,6 +46,8 @@ try:
     BACKUP_GRACE_HOURS = int(_agi_cfg.get("backup_grace_hours", BACKUP_GRACE_HOURS))
     FORECAST_HORIZON_DAYS = int(_agi_cfg.get("forecast_horizon_days", FORECAST_HORIZON_DAYS))
     CAPACITY_MIN_ALERT_PCT = float(_agi_cfg.get("capacity_min_alert_pct", CAPACITY_MIN_ALERT_PCT))
+    CAPACITY_DISK_ALERT_PCT = float(_agi_cfg.get("capacity_disk_alert_pct", CAPACITY_DISK_ALERT_PCT))
+    CAPACITY_DISK_CRITICAL_PCT = float(_agi_cfg.get("capacity_disk_critical_pct", CAPACITY_DISK_CRITICAL_PCT))
     SSH_FLAG_INTERNAL_NEW_IP = bool(_agi_cfg.get("ssh_flag_internal_new_ip", SSH_FLAG_INTERNAL_NEW_IP))
     BACKUP_SEASONAL_SUPPRESSION = bool(_agi_cfg.get("backup_seasonal_suppression", BACKUP_SEASONAL_SUPPRESSION))
     ROBUST_Z = float(_agi_cfg.get("anomaly_robust_z", ROBUST_Z))
@@ -331,6 +335,54 @@ def detect_capacity(db: Session) -> List[dict]:
         # Ambang absolut: lonjakan kecil (mis. 1%) valid secara statistik tapi tak bermakna → buang.
         out += [f for f in found if (f.get("metric_current") or 0) >= CAPACITY_MIN_ALERT_PCT]
     out += detect_capacity_forecast(rows)
+    out += detect_capacity_disk_threshold(db)
+    return out
+
+
+def detect_capacity_disk_threshold(db: Session) -> List[dict]:
+    """Alert current-state: disk `/` dan `/usr/local/syb` sudah ≥ ambang (default 80%, critical 90%).
+
+    Baca pengukuran TERBARU per host. `/usr/local/syb` di data nyata tersimpan di disk_data_pct
+    saat disk_data_label == '/usr/local/syb' (kolom disk_usr_local_syb_pct praktis selalu kosong);
+    bila label host lain (mis. /home, /Backup) → syb tak ter-track, dilewati. Status tidak dipakai
+    karena tercemar CPU/RAM/net.
+    """
+    rows = (db.query(CapacityMetrics.hostname, CapacityMetrics.tanggal,
+                     CapacityMetrics.disk_root_pct, CapacityMetrics.disk_data_pct,
+                     CapacityMetrics.disk_data_label, CapacityMetrics.disk_usr_local_syb_pct)
+            .all())
+    if not rows:
+        return []
+    # baris terbaru per host
+    latest: Dict[str, tuple] = {}
+    for r in rows:
+        host, tgl = r[0], r[1]
+        if not host or not tgl:
+            continue
+        if host not in latest or tgl > latest[host][1]:
+            latest[host] = r
+
+    out: List[dict] = []
+    for host, r in latest.items():
+        _h, tgl, root_pct, data_pct, data_label, syb_col = r
+        # resolusi nilai /usr/local/syb
+        syb_pct = None
+        if (data_label or "") == "/usr/local/syb" and data_pct is not None:
+            syb_pct = data_pct
+        elif syb_col is not None:
+            syb_pct = syb_col
+        for mount, pct, sig in (("/", root_pct, "capacity_disk_full_root"),
+                                ("/usr/local/syb", syb_pct, "capacity_disk_full_usrlocalsyb")):
+            if pct is None or pct < CAPACITY_DISK_ALERT_PCT:
+                continue
+            sev = "critical" if pct >= CAPACITY_DISK_CRITICAL_PCT else "high"
+            out.append(_rec(
+                "capacity", host, sig, sev, 0.8,
+                f"Disk {mount} {int(pct)}% pada {host}",
+                f"Pemakaian disk {mount} sudah {int(pct)}% (ambang {int(CAPACITY_DISK_ALERT_PCT)}%). "
+                f"Segera bersihkan/tambah kapasitas agar tidak penuh.",
+                tgl, tgl, metric_current=float(pct), metric_baseline=CAPACITY_DISK_ALERT_PCT,
+            ))
     return out
 
 
