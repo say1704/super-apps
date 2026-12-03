@@ -26,6 +26,7 @@ forecast_horizon_days: 30  # early-warning kapasitas: flag bila proyeksi capai t
 capacity_min_alert_pct: 70 # capacity outlier hanya di-flag bila nilai ≥ ini (buang noise ~1%)
 capacity_disk_alert_pct: 80    # alert current-state: disk / dan /usr/local/syb ≥ ini → finding (high)
 capacity_disk_critical_pct: 90 # disk ≥ ini → finding critical
+capacity_stale_days: 3         # data capacity host belum update ≥ N hari → finding (host mungkin mati/scan gagal)
 
 # Anomali — knob akurasi (AI Insights)
 ssh_flag_internal_new_ip: false # IP LAN internal baru hanya di-flag bila ada login gagal (kurangi noise ~59%)

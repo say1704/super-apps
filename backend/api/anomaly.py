@@ -92,6 +92,10 @@ async def scan(
                 asyncio.run(anomaly_engine.narrate(tdb, new_findings))
             except Exception as e:
                 logger.debug("narrate on scan fail: %s", e)
+            try:
+                anomaly_engine._notify(tdb, new_findings)
+            except Exception as e:
+                logger.debug("notify on scan fail: %s", e)
             return len(records), len(new_findings)
         finally:
             tdb.close()

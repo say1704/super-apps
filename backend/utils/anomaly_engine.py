@@ -33,6 +33,7 @@ FORECAST_HORIZON_DAYS = 30   # ambang early-warning kapasitas (hari menuju thres
 CAPACITY_MIN_ALERT_PCT = 70  # capacity outlier hanya bermakna bila nilai ≥ ini (hindari noise ~1%)
 CAPACITY_DISK_ALERT_PCT = 80     # alert current-state disk / & /usr/local/syb ≥ ini → finding (high)
 CAPACITY_DISK_CRITICAL_PCT = 90  # disk ≥ ini → finding critical
+CAPACITY_STALE_DAYS = 3          # data capacity host belum update ≥ N hari → finding (host mungkin mati/scan gagal)
 SSH_FLAG_INTERNAL_NEW_IP = False   # IP LAN internal baru hanya di-flag bila ada login gagal (hindari noise)
 BACKUP_SEASONAL_SUPPRESSION = True # redam spike ukuran backup awal-bulan yang berulang (full-backup bulanan)
 ROBUST_Z = 0.0             # gate modified z-score (Iglewicz-Hoaglin); 0 = nonaktif (default). Ensemble 2-dari-3
@@ -48,6 +49,7 @@ try:
     CAPACITY_MIN_ALERT_PCT = float(_agi_cfg.get("capacity_min_alert_pct", CAPACITY_MIN_ALERT_PCT))
     CAPACITY_DISK_ALERT_PCT = float(_agi_cfg.get("capacity_disk_alert_pct", CAPACITY_DISK_ALERT_PCT))
     CAPACITY_DISK_CRITICAL_PCT = float(_agi_cfg.get("capacity_disk_critical_pct", CAPACITY_DISK_CRITICAL_PCT))
+    CAPACITY_STALE_DAYS = int(_agi_cfg.get("capacity_stale_days", CAPACITY_STALE_DAYS))
     SSH_FLAG_INTERNAL_NEW_IP = bool(_agi_cfg.get("ssh_flag_internal_new_ip", SSH_FLAG_INTERNAL_NEW_IP))
     BACKUP_SEASONAL_SUPPRESSION = bool(_agi_cfg.get("backup_seasonal_suppression", BACKUP_SEASONAL_SUPPRESSION))
     ROBUST_Z = float(_agi_cfg.get("anomaly_robust_z", ROBUST_Z))
@@ -336,6 +338,8 @@ def detect_capacity(db: Session) -> List[dict]:
         out += [f for f in found if (f.get("metric_current") or 0) >= CAPACITY_MIN_ALERT_PCT]
     out += detect_capacity_forecast(rows)
     out += detect_capacity_disk_threshold(db)
+    out += detect_capacity_syb_forecast(db)
+    out += detect_capacity_stale(db)
     return out
 
 
@@ -386,38 +390,92 @@ def detect_capacity_disk_threshold(db: Session) -> List[dict]:
     return out
 
 
-def detect_capacity_forecast(rows) -> List[dict]:
-    """Early-warning: proyeksi disk / menuju 90% via regresi (reuse capacity_projection)."""
+def _disk_forecast_rec(host, series: List[tuple], mount: str, sig: str) -> Optional[dict]:
+    """Proyeksi 1 deret disk host menuju 90% → finding (atau None). series = list (date, pct)."""
     try:
         from utils.capacity_projection import calculate_projection
     except Exception:
-        return []
+        return None
+    series = sorted(series, key=lambda x: x[0])
+    if len(series) < MIN_POINTS:
+        return None
+    hist = [{"date": d.isoformat(), "use_pct": v} for d, v in series]
+    cur = series[-1][1]
+    try:
+        proj = calculate_projection(hist, cur, mount, threshold=90.0, metric_type="disk")
+    except Exception:
+        return None
+    days = proj.get("days_to_threshold")
+    if days is None or days > FORECAST_HORIZON_DAYS:
+        return None
+    sev = "critical" if days <= 7 else "high"
+    rec = proj.get("recommendation") or ""
+    return _rec(
+        "capacity", host, sig, sev, 0.7,
+        f"Disk {mount} diproyeksikan penuh pada {host}",
+        f"Disk {mount} kini {cur:.0f}%, diproyeksikan capai 90% dalam ~{days} hari "
+        f"(≈ {proj.get('threshold_date') or '-'}). {rec}".strip(),
+        series[0][0], _today(), metric_current=cur, metric_baseline=90.0,
+    )
+
+
+def detect_capacity_forecast(rows) -> List[dict]:
+    """Early-warning: proyeksi disk / menuju 90% via regresi (reuse capacity_projection)."""
     disk_by_host: Dict[str, List[tuple]] = defaultdict(list)
     for host, tgl, _cpu, _ram, disk in rows:
         if host and tgl and disk is not None:
             disk_by_host[host].append((tgl, float(disk)))
     out: List[dict] = []
     for host, series in disk_by_host.items():
-        series.sort(key=lambda x: x[0])
-        if len(series) < MIN_POINTS:
+        r = _disk_forecast_rec(host, series, "/", "capacity_disk_forecast")
+        if r:
+            out.append(r)
+    return out
+
+
+def detect_capacity_syb_forecast(db: Session) -> List[dict]:
+    """Early-warning untuk /usr/local/syb → 90%. Nilai syb ada di disk_data_pct saat
+    disk_data_label == '/usr/local/syb'."""
+    start = _today() - timedelta(days=BASELINE_DAYS)
+    rows = (db.query(CapacityMetrics.hostname, CapacityMetrics.tanggal, CapacityMetrics.disk_data_pct)
+            .filter(CapacityMetrics.tanggal >= start,
+                    CapacityMetrics.disk_data_label == "/usr/local/syb",
+                    CapacityMetrics.disk_data_pct.isnot(None)).all())
+    syb_by_host: Dict[str, List[tuple]] = defaultdict(list)
+    for host, tgl, pct in rows:
+        if host and tgl and pct is not None:
+            syb_by_host[host].append((tgl, float(pct)))
+    out: List[dict] = []
+    for host, series in syb_by_host.items():
+        r = _disk_forecast_rec(host, series, "/usr/local/syb", "capacity_disk_forecast_syb")
+        if r:
+            out.append(r)
+    return out
+
+
+def detect_capacity_stale(db: Session) -> List[dict]:
+    """Host berhenti lapor: data capacity terbaru sudah basi (≥ CAPACITY_STALE_DAYS hari).
+    Batas atas BASELINE_DAYS agar host yang memang sudah tidak dipakai tak dinag selamanya."""
+    rows = db.query(CapacityMetrics.hostname, CapacityMetrics.tanggal).all()
+    last_by_host: Dict[str, date] = {}
+    for host, tgl in rows:
+        if not host or not tgl:
             continue
-        hist = [{"date": d.isoformat(), "use_pct": v} for d, v in series]
-        cur = series[-1][1]
-        try:
-            proj = calculate_projection(hist, cur, "/", threshold=90.0, metric_type="disk")
-        except Exception:
+        if host not in last_by_host or tgl > last_by_host[host]:
+            last_by_host[host] = tgl
+    today = _today()
+    out: List[dict] = []
+    for host, last in last_by_host.items():
+        age = (today - last).days
+        if age < CAPACITY_STALE_DAYS or age > BASELINE_DAYS:
             continue
-        days = proj.get("days_to_threshold")
-        if days is None or days > FORECAST_HORIZON_DAYS:
-            continue
-        sev = "critical" if days <= 7 else "high"
-        rec = proj.get("recommendation") or ""
+        sev = "high" if age >= 7 else "medium"
         out.append(_rec(
-            "capacity", host, "capacity_disk_forecast", sev, 0.7,
-            f"Disk / diproyeksikan penuh pada {host}",
-            f"Disk / kini {cur:.0f}%, diproyeksikan capai 90% dalam ~{days} hari "
-            f"(≈ {proj.get('threshold_date') or '-'}). {rec}".strip(),
-            series[0][0], _today(), metric_current=cur, metric_baseline=90.0,
+            "capacity", host, "capacity_stale", sev, 0.6,
+            f"Data capacity {host} basi {age} hari",
+            f"Data capacity terakhir {last.isoformat()} ({age} hari lalu). "
+            f"Host mungkin mati atau scan capacity gagal — monitoring buta untuk host ini.",
+            last, last, metric_current=age, metric_baseline=CAPACITY_STALE_DAYS,
         ))
     return out
 
