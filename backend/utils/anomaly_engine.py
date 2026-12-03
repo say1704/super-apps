@@ -367,8 +367,12 @@ def detect_capacity_disk_threshold(db: Session) -> List[dict]:
             latest[host] = r
 
     out: List[dict] = []
+    today = _today()
     for host, r in latest.items():
         _h, tgl, root_pct, data_pct, data_label, syb_col = r
+        # alert current-state hanya dari data SEGAR; host basi ditangani capacity_stale
+        if tgl is None or (today - tgl).days > CAPACITY_STALE_DAYS:
+            continue
         # resolusi nilai /usr/local/syb
         syb_pct = None
         if (data_label or "") == "/usr/local/syb" and data_pct is not None:
@@ -398,6 +402,9 @@ def _disk_forecast_rec(host, series: List[tuple], mount: str, sig: str) -> Optio
         return None
     series = sorted(series, key=lambda x: x[0])
     if len(series) < MIN_POINTS:
+        return None
+    # jangan proyeksikan dari data basi: titik terakhir harus segar (≤ CAPACITY_STALE_DAYS hari)
+    if (_today() - series[-1][0]).days > CAPACITY_STALE_DAYS:
         return None
     hist = [{"date": d.isoformat(), "use_pct": v} for d, v in series]
     cur = series[-1][1]
