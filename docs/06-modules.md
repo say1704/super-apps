@@ -533,3 +533,35 @@ Dokumen ini mendokumentasikan 26 modul fitur yang tersedia di sistem Super Apps.
 - **RBAC**: Page-level via `UserModuleAccess`
 - **Export**: PDF per-date (No | Server | Date | Files | Size | Status) — sorted by date, server
 - **Date range**: Max 365 hari (backend + frontend validation)
+
+---
+
+## 31. Cek Disk Real-time (Live Disk Check) _(2026-12-03)_
+
+- **Tujuan**: Cek penggunaan disk server **saat ini** via SSH (`df -hT`), on-demand — tanpa menunggu scan SAR harian
+- **Fitur Utama**:
+  - Bulk paralel ke beberapa IP sekaligus (satu set kredensial)
+  - Sorot `/`, `/usr/local/syb`, `/home` + tampilkan semua partisi lain
+  - Daftar IP diambil dari inventaris Server Capacity (`/capacity-planning/servers`)
+  - Fail-fast (`connect(max_attempts=1)`) agar host mati tak menggantung
+- **UI Pages**: `/modules/live-disk-check` (submenu Infrastructure)
+- **Data Model**: — **stateless**, TIDAK menulis ke DB (tak menyentuh `capacity_metrics`/`disk_partitions`)
+- **RBAC**: Page-level via `UserModuleAccess` (key `live-disk-check`)
+- **Endpoint**: `POST /api/capacity-planning/live-disk-scan`
+- **Catatan**: Zero-trust — kredensial SSH tidak disimpan; hasil hanya ditampilkan (ephemeral)
+
+---
+
+## 32. File Check _(2026-12-03)_
+
+- **Tujuan**: Bandingkan metadata file dari dua sumber (tempel output `ls -lah` atau katalog NetBackup) → rekonsiliasi MATCH / MISMATCH / MISSING_IN_A / MISSING_IN_B
+- **Fitur Utama**:
+  - Auto-detect format (ls vs NetBackup) + pilihan mode manual
+  - Pilih field yang dibandingkan (ls: size/timestamp/permission/owner/group; NetBackup: backup date/type/schedule/policy/media id/copy number/expiration)
+  - Hasil: 5 kartu statistik + banner ParseWarning (baris tak terbaca) + tabel side-by-side per field (sel beda = merah)
+  - Tombol Bandingkan & Bersihkan
+- **UI Pages**: `/modules/filecheck` (submenu Operations)
+- **Data Model**: — **stateless**, TIDAK menyimpan sesi/hasil ke DB. Core di `backend/utils/filecheck/` (ported dari app FileCheck)
+- **RBAC**: Page-level via `UserModuleAccess` (key `filecheck`)
+- **Endpoint**: `POST /api/filecheck/compare`
+- **Catatan**: Tanpa SSH/eksekusi remote — murni banding teks yang ditempel; kunci pencocokan ls = nama file, NetBackup = `backup_id#copy`
