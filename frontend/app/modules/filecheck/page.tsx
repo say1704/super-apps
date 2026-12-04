@@ -287,9 +287,9 @@ function ResultTable({ title, identityLabel, nameA, nameB, rows, field }: {
   return (
     <div className="p-0 rounded-lg shadow bg-white dark:bg-gray-800 overflow-hidden">
       <div className="px-4 py-2 bg-gray-100 dark:bg-gray-700/50 text-sm font-semibold text-gray-800 dark:text-gray-100">{title}</div>
-      <div className="overflow-x-auto">
+      <div className="overflow-auto max-h-[28rem]">
         <table className="w-full text-xs font-mono">
-          <thead>
+          <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-800">
             <tr className="text-left text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700">
               <th className="px-3 py-2 w-10">No</th>
               <th className="px-3 py-2">{identityLabel}</th>
