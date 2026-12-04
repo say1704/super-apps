@@ -15,7 +15,7 @@ import AiChat from '@/components/AiChat';
 import { useAuth, apiRequest } from '@/lib/auth';
 
 const SESSION_TIMEOUT = 15 * 60;
-const WARNING_TIME = 2 * 60;
+const WARNING_TIME = 60;
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

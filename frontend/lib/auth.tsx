@@ -165,8 +165,29 @@ function _buildAuthHeaders(options: RequestInit = {}): Record<string, string> {
   return headers;
 }
 
+// Silent token refresh (single-flight): on a 401 we try the refresh cookie once
+// so an active session survives access-token expiry. Concurrent 401s share one
+// in-flight refresh to avoid a refresh storm / token-rotation races.
+let _refreshInFlight: Promise<boolean> | null = null;
+async function _tryRefreshToken(): Promise<boolean> {
+  if (_refreshInFlight) return _refreshInFlight;
+  _refreshInFlight = (async () => {
+    try {
+      const r = await fetch(`/api/proxy${API_BASE}/token/refresh`, { method: 'POST', credentials: 'include' });
+      if (!r.ok) return false;
+      const data = await r.json().catch(() => null);
+      if (data?.access_token) _persistToken(data.access_token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      _refreshInFlight = null;
+    }
+  })();
+  return _refreshInFlight;
+}
+
 export async function apiRequest(endpoint: string, options: RequestInit = {}) {
-  const headers = _buildAuthHeaders(options);
   let path = endpoint;
   if (path.startsWith('/api/v1')) { /* already versioned */ }
   else if (path.startsWith('/api/')) path = '/' + path.slice(5);
@@ -174,12 +195,26 @@ export async function apiRequest(endpoint: string, options: RequestInit = {}) {
 
   // Use local proxy to avoid self-signed cert issues in browser
   const proxyUrl = `/api/proxy${path}`;
+  const isRefreshCall = path.includes('/token/refresh');
 
   try {
-    const response = await fetch(proxyUrl, {
+    let response = await fetch(proxyUrl, {
       ...options,
-      headers,
+      headers: _buildAuthHeaders(options),
     });
+
+    // Documented behavior (docs/08-frontend.md): on 401, try a silent refresh
+    // then retry once before giving up — so an active session is not dropped and
+    // the inactivity modal stays the only intentional logout path.
+    if (response.status === 401 && !isRefreshCall) {
+      const refreshed = await _tryRefreshToken();
+      if (refreshed) {
+        response = await fetch(proxyUrl, {
+          ...options,
+          headers: _buildAuthHeaders(options),
+        });
+      }
+    }
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -214,7 +249,6 @@ export async function apiRequest(endpoint: string, options: RequestInit = {}) {
 }
 
 export async function authFetch(url: string, options: RequestInit = {}) {
-  const headers = _buildAuthHeaders(options);
   let path = url;
   if (path.startsWith('/api/v1')) { /* already versioned */ }
   else if (path.startsWith('/api/')) path = '/' + path.slice(5);
@@ -222,11 +256,23 @@ export async function authFetch(url: string, options: RequestInit = {}) {
 
   // Use local proxy to avoid self-signed cert issues in browser
   const fullUrl = url.startsWith('http') ? url : `/api/proxy${path}`;
+  const canRefresh = !url.startsWith('http') && !path.includes('/token/refresh');
   try {
-    const response = await fetch(fullUrl, {
+    let response = await fetch(fullUrl, {
       ...options,
-      headers,
+      headers: _buildAuthHeaders(options),
     });
+
+    // On 401, try a silent refresh then retry once (see apiRequest / docs/08-frontend.md).
+    if (response.status === 401 && canRefresh) {
+      const refreshed = await _tryRefreshToken();
+      if (refreshed) {
+        response = await fetch(fullUrl, {
+          ...options,
+          headers: _buildAuthHeaders(options),
+        });
+      }
+    }
 
     if (response.status === 401) {
       _persistToken(null);
