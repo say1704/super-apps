@@ -321,8 +321,22 @@ function ResultTable({ title, identityLabel, nameA, nameB, rows, field }: {
                 }
               }
               const valCls = differ ? 'text-red-600 dark:text-red-400 font-bold' : 'text-gray-800 dark:text-gray-200';
+              // Highlight non-matching rows so they stand out at a glance:
+              // amber = mismatch, blue/red = present on only one side, plain = match.
+              const rowState = field === null
+                ? r.status
+                : (r.status === 'MISSING_IN_A' || r.status === 'MISSING_IN_B')
+                  ? r.status
+                  : (differ ? 'MISMATCH' : 'MATCH');
+              const rowCls = rowState === 'MISMATCH'
+                ? 'bg-amber-50 dark:bg-amber-900/20'
+                : rowState === 'MISSING_IN_A'
+                  ? 'bg-blue-50 dark:bg-blue-900/20'
+                  : rowState === 'MISSING_IN_B'
+                    ? 'bg-red-50 dark:bg-red-900/20'
+                    : '';
               return (
-                <tr key={`${r.filename}-${i}`} className="border-b border-gray-100 dark:border-gray-700/50">
+                <tr key={`${r.filename}-${i}`} className={`border-b border-gray-100 dark:border-gray-700/50 ${rowCls}`}>
                   <td className="px-3 py-1.5 text-gray-400">{i + 1}</td>
                   <td className="px-3 py-1.5 text-gray-800 dark:text-gray-200 break-all">{r.filename}</td>
                   <td className={`px-3 py-1.5 break-all ${valCls}`}>{va}</td>
