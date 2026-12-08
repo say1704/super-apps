@@ -107,10 +107,13 @@ export default function AnomalyInsightsPage() {
   const [fSeverity, setFSeverity] = useState("");
   const [fStatus, setFStatus] = useState("open");
   const [selected, setSelected] = useState<Finding | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const router = useRouter();
 
   const load = useCallback(async () => {
     setLoading(true);
+    setSelectedIds(new Set());
     try {
       const qs = new URLSearchParams();
       if (fModule) qs.set("module", fModule);
@@ -178,6 +181,37 @@ export default function AnomalyInsightsPage() {
     router.push(`${base}${q}`);
   };
 
+  // Bulk ack/resolve: hanya temuan open yang bisa diproses.
+  const openFindings = findings.filter((f) => f.status === "open");
+  const allOpenSelected = openFindings.length > 0 && openFindings.every((f) => selectedIds.has(f.id));
+  const toggleOne = (id: number) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  const toggleAll = () =>
+    setSelectedIds(allOpenSelected ? new Set() : new Set(openFindings.map((f) => f.id)));
+  const BULK_PATH: Record<string, (id: number) => string> = {
+    ack: (id) => `/api/anomaly/${id}/ack`,
+    resolve: (id) => `/api/anomaly/${id}/resolve`,
+    snooze: (id) => `/api/anomaly/${id}/snooze?days=7`,
+    false_positive: (id) => `/api/anomaly/${id}/false_positive`,
+  };
+  const bulkSet = async (action: "ack" | "resolve" | "snooze" | "false_positive") => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await Promise.all(
+        ids.map((id) => apiRequest(BULK_PATH[action](id), { method: "POST" }).catch(() => null)),
+      );
+      await load();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   // Tutup detail dengan Esc
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSelected(null); };
@@ -235,6 +269,24 @@ export default function AnomalyInsightsPage() {
         </select>
       </div>
 
+      {/* Bulk action bar */}
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 mb-3 p-2.5 rounded-lg bg-blue-50 dark:bg-slate-700/60 border border-blue-200 dark:border-slate-600">
+          <span className="text-sm font-medium text-gray-700 dark:text-gray-200">{selectedIds.size} dipilih</span>
+          <button disabled={bulkBusy} onClick={() => bulkSet("ack")}
+            className="px-3 py-1 rounded bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 disabled:opacity-50">Ack terpilih</button>
+          <button disabled={bulkBusy} onClick={() => bulkSet("resolve")}
+            className="px-3 py-1 rounded bg-green-600 text-white text-xs font-medium hover:bg-green-700 disabled:opacity-50">Resolve terpilih</button>
+          <button disabled={bulkBusy} onClick={() => bulkSet("snooze")} title="Diamkan 7 hari"
+            className="px-3 py-1 rounded bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-gray-200 text-xs font-medium hover:bg-gray-300 disabled:opacity-50">😴 Snooze 7h</button>
+          <button disabled={bulkBusy} onClick={() => bulkSet("false_positive")} title="Tandai false positive (abaikan permanen)"
+            className="px-3 py-1 rounded bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-gray-200 text-xs font-medium hover:bg-gray-300 disabled:opacity-50">🚫 False positive</button>
+          <button disabled={bulkBusy} onClick={() => setSelectedIds(new Set())}
+            className="px-3 py-1 rounded bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-gray-200 text-xs hover:bg-gray-300 disabled:opacity-50">Batal</button>
+          {bulkBusy && <span className="text-xs text-gray-500">memproses…</span>}
+        </div>
+      )}
+
       {/* Table */}
       {loading ? (
         <p className="text-gray-400">Memuat…</p>
@@ -248,6 +300,10 @@ export default function AnomalyInsightsPage() {
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 dark:bg-slate-700/60">
               <tr className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                <th className="px-4 py-3 text-left w-10">
+                  <input type="checkbox" checked={allOpenSelected} onChange={toggleAll}
+                    disabled={openFindings.length === 0} aria-label="Pilih semua temuan open" className="cursor-pointer align-middle" />
+                </th>
                 <th className="px-4 py-3 text-left">Severity</th>
                 <th className="px-4 py-3 text-left">Modul</th>
                 <th className="px-4 py-3 text-left">Entity</th>
@@ -260,6 +316,12 @@ export default function AnomalyInsightsPage() {
               {findings.map((f) => (
                 <tr key={f.id} onClick={() => setSelected(f)}
                     className="border-t border-gray-100 dark:border-slate-700 align-top cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-700/50 transition-colors">
+                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                    {f.status === "open" && (
+                      <input type="checkbox" checked={selectedIds.has(f.id)} onChange={() => toggleOne(f.id)}
+                        aria-label={`Pilih temuan ${f.id}`} className="cursor-pointer align-middle" />
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <span className={`inline-block text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded ${SEV_CLASS[f.severity] || SEV_CLASS.low}`}>{f.severity}</span>
                   </td>
