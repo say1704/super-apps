@@ -171,6 +171,10 @@ def scan_and_import_audit(operation_id: str, request_data: dict, user_data: dict
         imported_count = 0
         skipped_count = 0
         errors = []
+        # Row-level dedup keys (hostname, scan_date, username, process_name, time_start) to respect
+        # uq_audit_file. Accumulated within this run so duplicate activities inside the same file do
+        # not collide at commit time. Mirrors the dedup-set approach used by ssh_report import.
+        seen_keys: set = set()
 
         # Scan mode date-window filter (auto = no filter, preserves existing behavior)
         mode = request_data.get('mode', 'auto')
@@ -288,6 +292,18 @@ def scan_and_import_audit(operation_id: str, request_data: dict, user_data: dict
                     continue
 
                 for activity in parsed['activities']:
+                    # Skip rows that would violate uq_audit_file. SQLite treats a UNIQUE row as
+                    # distinct when any key column is NULL, so only guard fully-populated keys.
+                    a_username = activity.get('username')
+                    a_process = activity.get('process_name')
+                    a_time_start = activity.get('time_start')
+                    if a_username is not None and a_process is not None and a_time_start is not None:
+                        dup_key = (actual_hostname, target_date, a_username, a_process, a_time_start)
+                        if dup_key in seen_keys:
+                            skipped_count += 1
+                            continue
+                        seen_keys.add(dup_key)
+
                     record = AuditFileActivity(
                         hostname=actual_hostname,
                         ip_address=request_data['hostname'],
