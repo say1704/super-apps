@@ -345,6 +345,10 @@ def scan_and_import_ssh_logs(operation_id: str, request_data: dict, user_data: d
 
         auth_mode = request_data.get('auth_mode', 'root')
         ssh_username = request_data.get('username', 'root')
+        # root tidak butuh sudo; di sebagian collector 'sudo -S' sebagai root justru gagal diam-diam (ls balik kosong).
+        if ssh_username == 'root' and auth_mode == 'sudo':
+            logger.info("[SSH_REPORT] username=root, menurunkan auth_mode sudo -> root (sudo tak diperlukan untuk root)")
+            auth_mode = 'root'
         logger.info(f"[SSH_REPORT] auth_mode={auth_mode}, username={ssh_username}, ENABLE_SUDO={ENABLE_SUDO_MODE}")
         ssh_password = request_data.get('password', '')
 

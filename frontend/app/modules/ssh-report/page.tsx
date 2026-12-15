@@ -51,6 +51,7 @@ export default function SSHReportModule() {
   });
 
   const [authMode, setAuthMode] = useState<'root' | 'sudo'>('root');
+  const [bulkUserMode, setBulkUserMode] = useState<'root' | 'sudo'>('sudo');
   const [authMethod, setAuthMethod] = useState<'password' | 'key'>('password');
   const [showPassword, setShowPassword] = useState(false);
   // One-time correction: re-parse & timpa data lama pada (host, scan_date) daripada melewatinya.
@@ -369,7 +370,7 @@ let alertMsg = `✅ Scan Complete!\n\n`;
           password: hasPassword ? bulkPassword : undefined,
           port: fetchData.port || 22,
           ssh_report_dir: fetchData.ssh_report_dir || '/var/log/sa',
-          auth_mode: 'sudo',
+          auth_mode: bulkUserMode,
           max_workers: bulkMaxWorkers,
           mode: fetchData.mode,
           overwrite: overwrite,
@@ -617,6 +618,51 @@ let alertMsg = `✅ Scan Complete!\n\n`;
 
           <div className="border-t border-gray-200 dark:border-gray-700 pt-4 mb-4">
             <h4 className="text-sm font-semibold mb-3">🔐 Authentication</h4>
+            <div className="mb-3">
+              <label className="block text-sm font-medium mb-2">👤 User Mode:</label>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkUserMode('root');
+                    setFetchData({...fetchData, username: 'root'});
+                  }}
+                  className={`p-3 border-2 rounded-lg text-left transition-all ${
+                    bulkUserMode === 'root'
+                      ? 'border-green-500 bg-green-50 dark:bg-green-900/20'
+                      : 'border-gray-200 dark:border-gray-700 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">👑</span>
+                    <span className="font-semibold text-sm">Root Mode</span>
+                  </div>
+                  <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                    Login sebagai root. Command langsung tanpa sudo.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkUserMode('sudo');
+                    setFetchData({...fetchData, username: ''});
+                  }}
+                  className={`p-3 border-2 rounded-lg text-left transition-all ${
+                    bulkUserMode === 'sudo'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
+                      : 'border-gray-200 dark:border-gray-700 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">🔐</span>
+                    <span className="font-semibold text-sm">Sudo Mode</span>
+                  </div>
+                  <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                    User biasa dengan akses sudo. Command pakai `sudo`.
+                  </p>
+                </button>
+              </div>
+            </div>
             <div className="mb-3 flex gap-4">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
